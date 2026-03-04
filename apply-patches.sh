@@ -49,15 +49,19 @@ docker exec "$DB_CONTAINER" sh -c "mysql -u '${DB_USER}' -p'${MONICA_DB_PASS}' '
 echo "  Done"
 
 # 2. Copy patched PHP files
-echo "[2/5] Copying patched ImportVCard.php..."
+echo "[2/6] Copying patched ImportVCard.php..."
 docker cp "${SCRIPT_DIR}/patches/ImportVCard.php" \
     "${CONTAINER}:/var/www/html/app/Services/VCard/ImportVCard.php"
 
-echo "[3/5] Copying patched CreateContact.php..."
+echo "[3/6] Copying patched CreateContact.php..."
 docker cp "${SCRIPT_DIR}/patches/CreateContact.php" \
     "${CONTAINER}:/var/www/html/app/Services/Contact/Contact/CreateContact.php"
 
-echo "[4/5] Copying patched UpdateVCard.php..."
+echo "[4/6] Copying patched UpdateContact.php..."
+docker cp "${SCRIPT_DIR}/patches/UpdateContact.php" \
+    "${CONTAINER}:/var/www/html/app/Services/Contact/Contact/UpdateContact.php"
+
+echo "[5/6] Copying patched UpdateVCard.php..."
 docker cp "${SCRIPT_DIR}/patches/UpdateVCard.php" \
     "${CONTAINER}:/var/www/html/app/Jobs/Dav/UpdateVCard.php"
 
@@ -65,13 +69,14 @@ docker cp "${SCRIPT_DIR}/patches/UpdateVCard.php" \
 docker exec "$CONTAINER" chown www-data:www-data \
     /var/www/html/app/Services/VCard/ImportVCard.php \
     /var/www/html/app/Services/Contact/Contact/CreateContact.php \
+    /var/www/html/app/Services/Contact/Contact/UpdateContact.php \
     /var/www/html/app/Jobs/Dav/UpdateVCard.php
 
 # Ensure log file is writable
 docker exec "$CONTAINER" sh -c 'touch /var/www/html/storage/logs/laravel-$(date +%Y-%m-%d).log && chown www-data:www-data /var/www/html/storage/logs/laravel-*.log' 2>/dev/null || true
 
 # 3. Clear OPcache from web context (CLI opcache_reset doesn't affect Apache)
-echo "[5/5] Clearing PHP OPcache..."
+echo "[6/6] Clearing PHP OPcache..."
 docker exec "$CONTAINER" bash -c 'cat > /var/www/html/public/_opcache_reset.php << "INNEREOF"
 <?php opcache_reset(); echo "OK";
 INNEREOF'
@@ -94,12 +99,16 @@ UPDATE_OK=$(docker exec "$CONTAINER" grep -c 'uriUuid' \
 COL_TYPE=$(docker exec "$DB_CONTAINER" sh -c "mysql -u '${DB_USER}' -p'${MONICA_DB_PASS}' '${DB_NAME}' -N -e \
     \"SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_NAME='contacts' AND COLUMN_NAME='uuid';\" 2>/dev/null" | tr -d '[:space:]')
 
-echo "  ImportVCard.php  - Uuid::isValid/makeUuid refs: ${IMPORT_OK} (expected: 0)"
+UPDATEC_OK=$(docker exec "$CONTAINER" grep -c 'Uuid::isValid' \
+    /var/www/html/app/Services/Contact/Contact/UpdateContact.php 2>/dev/null) || UPDATEC_OK=0
+
+echo "  ImportVCard.php   - Uuid::isValid/makeUuid refs: ${IMPORT_OK} (expected: 0)"
 echo "  CreateContact.php - Uuid::isValid refs: ${CREATE_OK} (expected: 0)"
-echo "  UpdateVCard.php  - uriUuid override refs: ${UPDATE_OK} (expected: 3+)"
+echo "  UpdateContact.php - Uuid::isValid refs: ${UPDATEC_OK} (expected: 0)"
+echo "  UpdateVCard.php   - uriUuid override refs: ${UPDATE_OK} (expected: 3+)"
 echo "  uuid column type: ${COL_TYPE} (expected: varchar(255))"
 
-if [ "$IMPORT_OK" = "0" ] && [ "$CREATE_OK" = "0" ] && [ "$UPDATE_OK" -ge 1 ] && echo "$COL_TYPE" | grep -q "varchar(255)"; then
+if [ "$IMPORT_OK" = "0" ] && [ "$CREATE_OK" = "0" ] && [ "$UPDATEC_OK" = "0" ] && [ "$UPDATE_OK" -ge 1 ] && echo "$COL_TYPE" | grep -q "varchar(255)"; then
     echo ""
     echo "All checks passed!"
 else

@@ -10,7 +10,7 @@ When you add or edit a contact on iOS/macOS and it syncs to Monica via CardDAV, 
 
 ## Root cause
 
-There are two bugs, both in Monica's CardDAV server implementation:
+There are three bugs in Monica's CardDAV server implementation:
 
 ### 1. iOS PUT URI differs from vCard UID
 
@@ -34,17 +34,33 @@ Monica uses `Ramsey\Uuid\Uuid::isValid()` to validate UIDs, which only accepts R
 
 Additionally, the `contacts.uuid` column is `CHAR(36)`, which truncates any UID longer than 36 characters.
 
+### 3. Editing a contact creates a duplicate instead of updating
+
+In `ImportVCard::importGeneralInformation()`, the logic to decide between updating and creating is:
+
+```php
+if ($contact !== null && $contactData !== $original) {
+    $contact = app(UpdateContact::class)->execute($contactData);
+} else {
+    $contact = app(CreateContact::class)->execute($contactData);
+}
+```
+
+When you edit only fields like email, phone, or notes (not name/gender/birthday), `$contactData` equals `$original` — so even though the contact exists, the `else` branch runs and creates a new contact. This was [identified by @FranPregernik](https://github.com/monicahq/monica/issues/6175#issuecomment-1367131522) but never fixed upstream.
+
 ## What the fix does
 
-Four changes:
+Five changes across four files + a DB schema change:
 
 1. **`UpdateVCard.php`** — After importing a vCard, overrides the stored UUID with the UUID from the CardDAV PUT URI. The resource URI is authoritative, not the vCard body UID.
 
-2. **`ImportVCard.php`** — Removes `Uuid::isValid()` check from UID import, accepts any non-empty UID. Removes dead `makeUuid()` method. Fixes `existingUuid()` to do direct UUID lookup.
+2. **`ImportVCard.php`** — Removes `Uuid::isValid()` check from UID import, accepts any non-empty UID. Removes dead `makeUuid()` method. Fixes `existingUuid()` to do direct UUID lookup. Fixes `importGeneralInformation()` to not create a new contact when an existing contact is edited but only non-general fields changed.
 
 3. **`CreateContact.php`** — Removes `Uuid::isValid()` gate so contacts can be created with any UID string.
 
-4. **DB schema** — Changes `contacts.uuid` from `CHAR(36)` to `VARCHAR(255)` to accommodate non-standard UIDs.
+4. **`UpdateContact.php`** — Removes `Uuid::isValid()` gate so contacts can be updated with any UID string.
+
+5. **DB schema** — Changes `contacts.uuid` from `CHAR(36)` to `VARCHAR(255)` to accommodate non-standard UIDs.
 
 ## How to apply
 
@@ -103,3 +119,4 @@ The patched files replace these inside the Monica container:
 | `patches/UpdateVCard.php` | `/var/www/html/app/Jobs/Dav/UpdateVCard.php` |
 | `patches/ImportVCard.php` | `/var/www/html/app/Services/VCard/ImportVCard.php` |
 | `patches/CreateContact.php` | `/var/www/html/app/Services/Contact/Contact/CreateContact.php` |
+| `patches/UpdateContact.php` | `/var/www/html/app/Services/Contact/Contact/UpdateContact.php` |

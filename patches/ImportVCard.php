@@ -578,8 +578,11 @@ class ImportVCard extends BaseService
         $contactData = $this->importGender($contactData, $entry);
         $contactData = $this->importBirthday($contactData, $entry);
 
-        if ($contact !== null && $contactData !== $original) {
-            $contact = app(UpdateContact::class)->execute($contactData);
+        if ($contact !== null) {
+            if ($contactData !== $original) {
+                $contact = app(UpdateContact::class)->execute($contactData);
+            }
+            // else: contact exists, no general info changed - keep existing
         } else {
             $contact = app(CreateContact::class)->execute($contactData);
         }
